@@ -1,0 +1,116 @@
+/*
+  DIYmall TD-8135MG 360-degree (continuous rotation) servo
+  Rotate on command via the Arduino Serial Monitor (9600 baud, "Newline" line ending).
+
+  WIRING
+    Servo signal (orange/yellow/white) -> Arduino pin 9
+    Servo power (red)                  -> EXTERNAL 6-7.4V supply, rated for several amps
+    Servo ground (brown/black)         -> external supply GND AND Arduino GND (common ground)
+  Do NOT power this servo from the Arduino 5V pin: a 25kg servo can draw
+  amps under load and will reset or damage the board.
+
+  COMMANDS
+    f          spin forward at the current speed
+    r          spin reverse at the current speed
+    s          stop
+    v <0-100>  set speed in percent (e.g. "v 60")
+    d <deg>    rotate forward by approx. degrees (negative = reverse), e.g. "d 90", "d -180"
+    t <ms>     spin forward for a number of milliseconds (negative = reverse)
+    c <us>     set the stop/center pulse in microseconds (calibration, e.g. "c 1490")
+    ?          show status
+*/
+
+#include <Servo.h>
+
+const int SERVO_PIN = 9;
+
+// Pulse widths (microseconds). A continuous servo stops at ~1500us,
+// spins one way below that and the other way above it.
+int centerUs   = 1500;   // stop point; tune with the "c" command if it creeps
+const int MAX_DELTA_US = 500;  // 1000..2000us full range around center
+
+int speedPct = 50;       // 0-100
+
+// Rotation is open-loop (no position feedback), so degrees are estimated by time.
+// Measure how long one full turn takes at 100% speed and put it here (ms).
+// Then scale: time = degrees / 360 * MS_PER_REV_AT_100 * (100 / speedPct) (approx).
+float msPerRevAt100 = 1000.0;  // CALIBRATE THIS
+
+Servo servo;
+
+void stopServo() {
+  servo.writeMicroseconds(centerUs);
+}
+
+void spin(int dir) {  // dir: +1 forward, -1 reverse
+  int delta = map(speedPct, 0, 100, 0, MAX_DELTA_US);
+  servo.writeMicroseconds(centerUs + dir * delta);
+}
+
+void spinFor(long ms, int dir) {
+  spin(dir);
+  delay(ms);
+  stopServo();
+}
+
+void printStatus() {
+  Serial.print(F("speed=")); Serial.print(speedPct);
+  Serial.print(F("%  center=")); Serial.print(centerUs);
+  Serial.print(F("us  msPerRevAt100=")); Serial.println(msPerRevAt100);
+}
+
+void setup() {
+  Serial.begin(9600);
+  servo.attach(SERVO_PIN, 500, 2500);  // wide range so the servo accepts the pulses
+  stopServo();
+  Serial.println(F("TD-8135MG ready. Commands: f r s v d t c ?"));
+  printStatus();
+}
+
+void loop() {
+  if (!Serial.available()) return;
+
+  char cmd = Serial.read();
+  long val = Serial.parseInt();      // 0 if no number given
+  while (Serial.available()) {       // clear the rest of the line
+    char c = Serial.peek();
+    if (c == '\n' || c == '\r' || c == ' ') Serial.read(); else break;
+  }
+
+  switch (cmd) {
+    case 'f': spin(+1);  Serial.println(F("forward")); break;
+    case 'r': spin(-1);  Serial.println(F("reverse")); break;
+    case 's': stopServo(); Serial.println(F("stopped")); break;
+
+    case 'v':
+      speedPct = constrain(val, 0, 100);
+      Serial.print(F("speed set to ")); Serial.println(speedPct);
+      break;
+
+    case 'd': {
+      if (speedPct == 0) { Serial.println(F("speed is 0")); break; }
+      int dir = (val >= 0) ? +1 : -1;
+      float ms = abs(val) / 360.0 * msPerRevAt100 * (100.0 / speedPct);
+      Serial.print(F("rotating ")); Serial.print(val); Serial.println(F(" deg (approx)"));
+      spinFor((long)ms, dir);
+      Serial.println(F("done"));
+      break;
+    }
+
+    case 't': {
+      int dir = (val >= 0) ? +1 : -1;
+      spinFor(abs(val), dir);
+      Serial.println(F("done"));
+      break;
+    }
+
+    case 'c':
+      centerUs = constrain(val, 1300, 1700);
+      stopServo();
+      Serial.print(F("center set to ")); Serial.println(centerUs);
+      break;
+
+    case '?': printStatus(); break;
+    default: break;  // ignore newlines / unknown
+  }
+}
